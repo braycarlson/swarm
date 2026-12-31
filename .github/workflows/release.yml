@@ -1,0 +1,169 @@
+name: release
+
+on:
+    push:
+        tags:
+            - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
+
+env:
+    CARGO_TERM_COLOR: always
+
+jobs:
+    ci:
+        uses: ./.github/workflows/ci.yml
+
+    build:
+        needs: ci
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - os: ubuntu-latest
+                      platform: linux
+                      target: x86_64-unknown-linux-gnu
+                    - os: windows-latest
+                      platform: windows
+                      suffix: .exe
+                      target: x86_64-pc-windows-msvc
+        runs-on: ${{ matrix.os }}
+        defaults:
+            run:
+                shell: bash
+        env:
+            SUFFIX: ${{ matrix.suffix }}
+            TARGET: ${{ matrix.target }}
+            VERSION: ${{ github.ref_name }}
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: ${{ matrix.target }}
+
+            - name: Install packages
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install --yes \
+                      libgtk-3-dev \
+                      libssl-dev \
+                      libxcb-render0-dev \
+                      libxcb-shape0-dev \
+                      libxcb-xfixes0-dev \
+                      libxkbcommon-dev
+
+            - uses: Swatinem/rust-cache@v2
+
+            - name: Check version
+              run: |
+                  if ! grep -qxF "version = \"${VERSION#v}\"" Cargo.toml; then
+                      echo "::error::The tag $VERSION does not match the version in Cargo.toml"
+                      exit 1
+                  fi
+
+            - name: Build
+              run: cargo xtask build "$TARGET"
+
+            - name: Package
+              run: |
+                  mkdir dist
+
+                  for program in swarm-cli swarm-full swarm-gui; do
+                      cp "target/$TARGET/release/$program$SUFFIX" dist/
+                  done
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: ${{ matrix.platform }}
+                  path: dist/
+                  if-no-files-found: error
+                  retention-days: 1
+
+    installer:
+        needs: build
+        runs-on: windows-latest
+        defaults:
+            run:
+                shell: pwsh
+        env:
+            INNO_SETUP_SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+            INNO_SETUP_URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+            VERSION: ${{ github.ref_name }}
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/download-artifact@v8
+              with:
+                  name: windows
+                  path: target/x86_64-pc-windows-msvc/release
+
+            - name: Install Inno Setup
+              run: |
+                  $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+                  $directory = Join-Path $env:RUNNER_TEMP 'innosetup'
+
+                  Invoke-WebRequest -Uri $env:INNO_SETUP_URL -OutFile $installer
+
+                  $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLower()
+
+                  if ($hash -ne $env:INNO_SETUP_SHA256) {
+                      Write-Output "::error::Inno Setup has the SHA-256 $hash, not $env:INNO_SETUP_SHA256"
+                      exit 1
+                  }
+
+                  $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$directory")
+                  $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+
+                  if ($process.ExitCode -ne 0) {
+                      Write-Output "::error::The Inno Setup install exited with code $($process.ExitCode)"
+                      exit 1
+                  }
+
+                  "ISCC=$(Join-Path $directory 'ISCC.exe')" >> $env:GITHUB_ENV
+
+            - name: Build installer
+              run: |
+                  $version = $env:VERSION.TrimStart('v')
+
+                  & $env:ISCC /Q "/DMyAppVersion=$version" "/Fswarm-setup-$version" contrib/installer.iss
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: installer
+                  path: target/*.exe
+                  if-no-files-found: error
+                  retention-days: 1
+
+    publish:
+        needs: [build, installer]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        defaults:
+            run:
+                shell: bash
+        env:
+            GH_REPO: ${{ github.repository }}
+            GH_TOKEN: ${{ github.token }}
+            VERSION: ${{ github.ref_name }}
+        steps:
+            - uses: actions/download-artifact@v8
+              with:
+                  path: dist
+                  merge-multiple: true
+
+            - name: Release
+              run: |
+                  (cd dist && sha256sum -- * > SHA256SUMS)
+
+                  gh release create "$VERSION" dist/* \
+                      --title "$VERSION" \
+                      --generate-notes \
+                      --verify-tag

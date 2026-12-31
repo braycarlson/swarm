@@ -1,0 +1,70 @@
+extend_exclude = ["target/**", "xtask/target/**"]
+line-length-max = 100
+select = ["ALL"]
+
+ignore = [
+    "TS004",
+    "TS016",
+    "TS027",
+    "TS037",
+    "TS042",
+]
+
+parameter_exempt_types = [
+    "App",
+    "Arc<GlobPathFilter>",
+    "ChildStdout",
+    "Color32",
+    "Command",
+    "CopyMessage",
+    "Filter",
+    "GitStatus",
+    "Language",
+    "Message",
+    "MessageSender",
+    "Node<'_>",
+    "Node<'tree>",
+    "Notice",
+    "Option<&Path>",
+    "Option<&str>",
+    "Option<u64>",
+    "OptionsMessage",
+    "OptionsTab",
+    "OutputFormat",
+    "PathBuf",
+    "PatternIndex",
+    "PatternList",
+    "PresetMessage",
+    "Render",
+    "Result<DirEntry, ignore::Error>",
+    "Search",
+    "Self::Command",
+    "Session",
+    "SessionData",
+    "Skeleton",
+    "Status",
+    "SwarmResult<()>",
+    "SyncSender<Message>",
+    "Target",
+    "Task",
+    "Task::Command",
+    "TcpStream",
+    "Theme",
+    "ToggleScope",
+    "Tree",
+    "Vec<FileNode>",
+    "Vec<PathBuf>",
+    "WalkOptions",
+    "Work<'tree>",
+    "char",
+    "impl Into<String>",
+    "io::Error",
+    "serde_json::Error",
+    "toml::de::Error",
+    "toml::ser::Error",
+]
+
+[per-file-ignores]
+"src/bin/full.rs" = ["TS035"]
+"src/main.rs" = ["TS035"]
+"src/platform/**" = ["TS035"]
